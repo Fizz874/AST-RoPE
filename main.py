@@ -44,7 +44,7 @@ def ensure_data_exists(prepare_flag: bool):
 def main():
     parser = argparse.ArgumentParser(description="Trening i ewaluacja modeli AST na zbiorze NSynth")
     parser.add_argument("--prepare-data", action="store_true", help="Pobierz i wygeneruj podzbiory NSynth (.pt)")
-    parser.add_argument("--model", type=str, default="A", choices=["A", "B", "C"], help="Wariant modelu: A (baseline), B (augmentacja), C (2D RoPE)")
+    parser.add_argument("--model", type=str, default="A", choices=["A", "B", "C", "C2"], help="Wariant modelu: A (baseline), B (augmentacja), C (2D RoPE), C2 (Log-Freq 2D RoPE)")
     parser.add_argument("--epochs", type=int, default=5, help="Liczba epok treningu")
     parser.add_argument("--batch-size", type=int, default=8, help="Wielkość batcha")
     parser.add_argument("--lr", type=float, default=5e-5, help="Współczynnik uczenia (learning rate)")
@@ -60,13 +60,14 @@ def main():
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model_type = args.model.upper()
-    use_rope = (model_type == "C")
+    use_rope = model_type in ("C", "C2")
+    log_freq = (model_type == "C2")
 
     # 1. Trening lub załadowanie wag
     if args.eval_only:
         if not args.checkpoint or not os.path.exists(args.checkpoint):
             raise FileNotFoundError("W trybie --eval-only podaj istniejącą ścieżkę --checkpoint.")
-        model = build_ast_model(num_classes=len(CLASS_NAMES), use_rope=use_rope, device=device)
+        model = build_ast_model(num_classes=len(CLASS_NAMES), use_rope=use_rope, log_freq=log_freq, device=device)
         ckpt = torch.load(args.checkpoint, map_location=device, weights_only=False)
         state_dict = ckpt["model_state_dict"] if "model_state_dict" in ckpt else ckpt
         model.load_state_dict(state_dict)

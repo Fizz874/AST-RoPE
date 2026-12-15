@@ -79,10 +79,11 @@ def run_training(
     print(f" Trening AST | Wariant: Model {model_type.upper()} | Urządzenie: {device.upper()}")
     print("=" * 70)
 
-    use_rope = (model_type.upper() == "C")
+    use_rope = model_type.upper() in ("C", "C2")
+    log_freq = model_type.upper() == "C2"
     augment_pitch = (model_type.upper() == "B")
 
-    print(f"  Konfiguracja: RoPE={use_rope}, Augmentacja PitchShift={augment_pitch}")
+    print(f"  Konfiguracja: RoPE={use_rope} (log_freq={log_freq}), Augmentacja PitchShift={augment_pitch}")
 
     kwargs = {"batch_size": batch_size, "augment_train_pitch": augment_pitch}
     if data_path:
@@ -91,7 +92,7 @@ def run_training(
     train_loader, val_loader, test_loader, _ = get_dataloaders(**kwargs)
     print(f"  Zbiór danych: Train={len(train_loader.dataset)}, Val={len(val_loader.dataset)}, Test={len(test_loader.dataset)}")
 
-    model = build_ast_model(num_classes=len(CLASS_NAMES), use_rope=use_rope, device=device)
+    model = build_ast_model(num_classes=len(CLASS_NAMES), use_rope=use_rope, log_freq=log_freq, device=device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-2)
     criterion = nn.CrossEntropyLoss()
 
@@ -139,7 +140,7 @@ def run_training(
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Trening modeli AST dla projektu RoPE")
-    parser.add_argument("--model", type=str, default="A", choices=["A", "B", "C"], help="Wariant modelu: A (baseline), B (baseline+aug), C (RoPE)")
+    parser.add_argument("--model", type=str, default="A", choices=["A", "B", "C", "C2"], help="Wariant modelu: A (baseline), B (baseline+aug), C (2D RoPE), C2 (Log-Freq 2D RoPE)")
     parser.add_argument("--epochs", type=int, default=5, help="Liczba epok")
     parser.add_argument("--batch_size", type=int, default=8, help="Wielkość batcha")
     parser.add_argument("--lr", type=float, default=5e-5, help="Współczynnik uczenia")
