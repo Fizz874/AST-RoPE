@@ -26,6 +26,7 @@ from dataset import (
     DEFAULT_DATA_PATH,
     DEFAULT_NATURAL_OOD_PATH,
     get_dataloaders,
+    load_nsynth_data,
     load_natural_ood_data,
 )
 from model import build_ast_model
@@ -35,10 +36,10 @@ from evaluate import evaluate_on_pitch_shifts, evaluate_natural_ood, plot_compar
 
 def ensure_data_exists(prepare_flag: bool):
     if prepare_flag or not os.path.exists(DEFAULT_DATA_PATH) or not os.path.exists(DEFAULT_NATURAL_OOD_PATH):
-        print("Generowanie podzbiorów NSynth (MIDI 48-59 oraz Natural OOD)...")
+        print("Generowanie 6-klasowych podzbiorów NSynth (GroupShuffleSplit po instrumencie)...")
         sys.path.insert(0, os.path.join(BASE_DIR, "data"))
-        from create_subset import create_register_datasets
-        create_register_datasets(output_dir=os.path.join(BASE_DIR, "data"))
+        from create_subset import create_balanced_group_datasets
+        create_balanced_group_datasets(output_dir=os.path.join(BASE_DIR, "data"))
 
 
 def main():
@@ -46,7 +47,7 @@ def main():
     parser.add_argument("--prepare-data", action="store_true", help="Pobierz i wygeneruj podzbiory NSynth (.pt)")
     parser.add_argument("--model", type=str, default="A", choices=["A", "B", "C", "C2"], help="Wariant modelu: A (baseline), B (augmentacja), C (2D RoPE), C2 (Log-Freq 2D RoPE)")
     parser.add_argument("--epochs", type=int, default=5, help="Liczba epok treningu")
-    parser.add_argument("--batch-size", type=int, default=8, help="Wielkość batcha")
+    parser.add_argument("--batch-size", type=int, default=32, help="Wielkość batcha")
     parser.add_argument("--lr", type=float, default=5e-5, help="Współczynnik uczenia (learning rate)")
     parser.add_argument("--checkpoint", type=str, default=None, help="Ścieżka do zapisanych wag .pt (do ewaluacji)")
     parser.add_argument("--eval-only", action="store_true", help="Pomiń trening i uruchom tylko ewaluację z --checkpoint")
@@ -91,11 +92,19 @@ def main():
         batch_size=args.batch_size,
         augment_train_pitch=False,
     )
-    shifts = (-12, -8, -4, -2, 0, 2, 4, 8, 12)
+    if hasattr(test_loader.dataset, "waveforms"):
+        test_waveforms = test_loader.dataset.waveforms
+        test_labels = test_loader.dataset.labels
+    else:
+        raw_test = load_nsynth_data(DEFAULT_DATA_PATH)["test"]
+        test_waveforms = raw_test["waveforms"]
+        test_labels = raw_test["labels"]
+
+    shifts = (-12, -8, -7, -6, -4, -2, 0, 2, 4, 6, 7, 8, 12)
     synth_results = evaluate_on_pitch_shifts(
         model,
-        test_loader.dataset.waveforms,
-        test_loader.dataset.labels,
+        test_waveforms,
+        test_labels,
         feature_extractor,
         shifts=shifts,
         device=device,

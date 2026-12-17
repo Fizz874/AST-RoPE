@@ -69,7 +69,7 @@ def evaluate(model, loader, criterion, device):
 def run_training(
     model_type="A",
     epochs=5,
-    batch_size=8,
+    batch_size=32,
     lr=5e-5,
     data_path=None,
     save_dir="checkpoints"
@@ -142,7 +142,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Trening modeli AST dla projektu RoPE")
     parser.add_argument("--model", type=str, default="A", choices=["A", "B", "C", "C2"], help="Wariant modelu: A (baseline), B (baseline+aug), C (2D RoPE), C2 (Log-Freq 2D RoPE)")
     parser.add_argument("--epochs", type=int, default=5, help="Liczba epok")
-    parser.add_argument("--batch_size", type=int, default=8, help="Wielkość batcha")
+    parser.add_argument("--batch_size", type=int, default=32, help="Wielkość batcha")
     parser.add_argument("--lr", type=float, default=5e-5, help="Współczynnik uczenia")
     parser.add_argument("--save_dir", type=str, default="checkpoints", help="Katalog zapisu wag")
     args = parser.parse_args()

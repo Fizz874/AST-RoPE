@@ -5,7 +5,7 @@ import torch
 import torchaudio
 import torchaudio.transforms as T
 import numpy as np
-from sklearn.metrics import accuracy_score, f1_score
+from sklearn.metrics import accuracy_score, balanced_accuracy_score, f1_score
 from transformers import ASTFeatureExtractor
 
 from dataset import get_dataloaders, CLASS_NAMES, DEFAULT_DATA_PATH, pitch_shift
@@ -18,7 +18,7 @@ def evaluate_on_pitch_shifts(
     waveforms, 
     labels, 
     feature_extractor, 
-    shifts=(-12, -8, -6, -4, -2, 0, 2, 4, 6, 8, 12),
+    shifts=(-12, -8, -7, -6, -4, -2, 0, 2, 4, 6, 7, 8, 12),
     device="cuda",
     batch_size=8
 ):
@@ -28,8 +28,8 @@ def evaluate_on_pitch_shifts(
     model.eval()
     results = {}
 
-    print(f"\n{'Shift (półtony)':>15} | {'Accuracy (%)':>14} | {'Macro F1 (%)':>14}")
-    print("-" * 50)
+    print(f"\n{'Shift (półtony)':>15} | {'Accuracy (%)':>14} | {'Bal. Acc (%)':>14} | {'Macro F1 (%)':>14}")
+    print("-" * 67)
 
     for s in shifts:
         all_preds = []
@@ -69,14 +69,15 @@ def evaluate_on_pitch_shifts(
                 all_targets.extend(batch_labels)
 
         acc = accuracy_score(all_targets, all_preds) * 100.0
+        bacc = balanced_accuracy_score(all_targets, all_preds) * 100.0
         f1 = f1_score(all_targets, all_preds, average="macro") * 100.0
-        results[s] = {"accuracy": acc, "macro_f1": f1}
+        results[s] = {"accuracy": acc, "balanced_accuracy": bacc, "macro_f1": f1}
 
         sign = "+" if s > 0 else ""
         label_str = f"{sign}{s} st"
-        print(f"{label_str:>15} | {acc:>13.2f}% | {f1:>13.2f}%")
+        print(f"{label_str:>15} | {acc:>13.2f}% | {bacc:>13.2f}% | {f1:>13.2f}%")
 
-    print("-" * 50)
+    print("-" * 67)
     return results
 
 
@@ -89,8 +90,8 @@ def evaluate_natural_ood(model, natural_ood_dict, feature_extractor, device="cud
     """
     model.eval()
     results = {}
-    print(f"\n{'Zbiór Natural OOD':>26} | {'Zakres MIDI':>13} | {'Accuracy (%)':>14} | {'Macro F1 (%)':>14}")
-    print("-" * 75)
+    print(f"\n{'Zbiór Natural OOD':>26} | {'Zakres MIDI':>13} | {'Accuracy (%)':>14} | {'Bal. Acc (%)':>14} | {'Macro F1 (%)':>14}")
+    print("-" * 92)
 
     splits = [
         ("low_ood", "Natural Low (-1 oktawa)", "MIDI 36-47"),
@@ -122,11 +123,12 @@ def evaluate_natural_ood(model, natural_ood_dict, feature_extractor, device="cud
                 all_targets.extend(batch_labels)
 
         acc = accuracy_score(all_targets, all_preds) * 100.0
+        bacc = balanced_accuracy_score(all_targets, all_preds) * 100.0
         f1 = f1_score(all_targets, all_preds, average="macro") * 100.0
-        results[split_key] = {"accuracy": acc, "macro_f1": f1}
-        print(f"{name:>26} | {midi_str:>13} | {acc:>13.2f}% | {f1:>13.2f}%")
+        results[split_key] = {"accuracy": acc, "balanced_accuracy": bacc, "macro_f1": f1}
+        print(f"{name:>26} | {midi_str:>13} | {acc:>13.2f}% | {bacc:>13.2f}% | {f1:>13.2f}%")
 
-    print("-" * 75)
+    print("-" * 92)
     return results
 
 

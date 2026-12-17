@@ -8,11 +8,13 @@ from transformers import ASTFeatureExtractor
 from sklearn.model_selection import train_test_split
 
 MODEL_NAME = "MIT/ast-finetuned-audioset-10-10-0.4593"
-DEFAULT_DATA_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "nsynth_subset_200.pt")
-DEFAULT_NATURAL_OOD_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "nsynth_natural_ood.pt")
+DEFAULT_DATA_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "nsynth_6class_splits.pt")
+DEFAULT_SPECS_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "nsynth_6class_specs.pt")
+DEFAULT_AUG_MMAP_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "nsynth_6class_train_aug_fp16.npy")
+DEFAULT_NATURAL_OOD_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "nsynth_6class_natural_ood.pt")
 MAX_LENGTH = 398 # 4.0s audio @ 16kHz = dokładnie 398 klatek Kaldi fbank (zero sztucznego paddingu)
 
-CLASS_NAMES = ["Bass", "Brass", "Guitar", "Keyboard"]
+CLASS_NAMES = ["Bass", "Keyboard", "Mallet", "Organ", "Reed", "String"]
 
 # Cache obiektów Resample dla augmentacji w locie
 _RESAMPLER_CACHE = {}
@@ -124,6 +126,35 @@ class NSynthDataset(Dataset):
         return input_values, torch.tensor(label, dtype=torch.long)
 
 
+class PrecomputedSpecDataset(Dataset):
+    """Dataset dla gotowych Mel-spektrogramów float16 (N, 398, 128) — zero FFT w pętli treningowej."""
+    def __init__(self, specs: torch.Tensor, labels):
+        self.specs = specs
+        self.labels = labels
+
+    def __len__(self):
+        return len(self.labels)
+
+    def __getitem__(self, idx):
+        return self.specs[idx].float(), torch.tensor(self.labels[idx], dtype=torch.long)
+
+
+class PrecomputedAugSpecDataset(Dataset):
+    """Dataset dla Modelu B: w każdej epoce losuje 1 z 13 gotowych wariantów PitchShift (-6..+6 st) z pliku memmap."""
+    def __init__(self, mmap_path: str, labels):
+        self.mmap = np.load(mmap_path, mmap_mode="r")  # (N, num_shifts, 398, 128), float16
+        self.num_shifts = self.mmap.shape[1]
+        self.labels = labels
+
+    def __len__(self):
+        return len(self.labels)
+
+    def __getitem__(self, idx):
+        shift_idx = int(np.random.randint(0, self.num_shifts))
+        spec = torch.from_numpy(np.array(self.mmap[idx, shift_idx], dtype=np.float32))
+        return spec, torch.tensor(self.labels[idx], dtype=torch.long)
+
+
 def load_nsynth_data(data_path=DEFAULT_DATA_PATH):
     resolved_path = os.path.abspath(data_path)
     if not os.path.exists(resolved_path):
@@ -146,67 +177,87 @@ def load_natural_ood_data(data_path=DEFAULT_NATURAL_OOD_PATH):
 
 def get_dataloaders(
     data_path=DEFAULT_DATA_PATH,
-    batch_size=8,
+    batch_size=32,
     augment_train_pitch=False,
     pitch_range=(-6, 6),
     val_ratio=0.15,
     test_ratio=0.15,
-    seed=42
+    seed=42,
+    num_workers=0,
+    use_precomputed=True,
+    specs_path=DEFAULT_SPECS_PATH,
+    aug_mmap_path=DEFAULT_AUG_MMAP_PATH,
 ):
     """
     Tworzy DataLoadery dla zbiorów: treningowego, walidacyjnego i testowego.
-    Wykorzystuje train_test_split z scikit-learn ze stratyfikacją (stratify).
+    Automatycznie wykorzystuje prekomputowane Mel-spektrogramy float16 (jeśli istnieją),
+    a w przeciwnym razie wraca do surowych waveformów (NSynthDataset).
     """
-    data = load_nsynth_data(data_path)
-    waveforms = data["waveforms"]
-    labels = data["labels"]
-
-    indices = np.arange(len(labels))
-    
-    # 1. Odcinamy zbiór testowy z zachowaniem równych proporcji klas (stratify)
-    train_val_idx, test_idx = train_test_split(
-        indices, 
-        test_size=test_ratio, 
-        stratify=labels, 
-        random_state=seed
-    )
-    
-    # 2. Z pozostałej części odcinamy zbiór walidacyjny ze stratyfikacją
-    val_rel_size = val_ratio / (1.0 - test_ratio)
-    train_idx, val_idx = train_test_split(
-        train_val_idx, 
-        test_size=val_rel_size, 
-        stratify=[labels[i] for i in train_val_idx], 
-        random_state=seed
-    )
-
     feature_extractor = ASTFeatureExtractor.from_pretrained(
-        MODEL_NAME, 
+        MODEL_NAME,
         max_length=MAX_LENGTH
     )
 
-    train_ds = NSynthDataset(
-        [waveforms[i] for i in train_idx],
-        [labels[i] for i in train_idx],
-        feature_extractor=feature_extractor,
-        augment_pitch=augment_train_pitch,
-        pitch_range=pitch_range
-    )
-    val_ds = NSynthDataset(
-        [waveforms[i] for i in val_idx],
-        [labels[i] for i in val_idx],
-        feature_extractor=feature_extractor,
-        augment_pitch=False
-    )
-    test_ds = NSynthDataset(
-        [waveforms[i] for i in test_idx],
-        [labels[i] for i in test_idx],
-        feature_extractor=feature_extractor,
-        augment_pitch=False
+    using_specs = (
+        use_precomputed
+        and os.path.abspath(data_path) == os.path.abspath(DEFAULT_DATA_PATH)
+        and os.path.exists(specs_path)
     )
 
-    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True)
-    val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False)
-    test_loader = DataLoader(test_ds, batch_size=batch_size, shuffle=False)
+    if using_specs:
+        specs_data = torch.load(specs_path, weights_only=False)
+        val_ds = PrecomputedSpecDataset(specs_data["valid"]["specs"], specs_data["valid"]["labels"])
+        test_ds = PrecomputedSpecDataset(specs_data["test"]["specs"], specs_data["test"]["labels"])
+
+        if not augment_train_pitch:
+            train_ds = PrecomputedSpecDataset(specs_data["train"]["specs"], specs_data["train"]["labels"])
+            print(f"  [Data] Używam prekomputowanych spektrogramów float16: {specs_path}")
+        elif os.path.exists(aug_mmap_path):
+            train_ds = PrecomputedAugSpecDataset(aug_mmap_path, specs_data["train"]["labels"])
+            print(f"  [Data] Model B: używam prekomputowanych augmentacji memmap: {aug_mmap_path}")
+        else:
+            raw_data = load_nsynth_data(data_path)
+            train_ds = NSynthDataset(
+                raw_data["train"]["waveforms"],
+                raw_data["train"]["labels"],
+                feature_extractor=feature_extractor,
+                augment_pitch=True,
+                pitch_range=pitch_range,
+            )
+            print("  [Data] Model B: brak pliku memmap augmentacji — liczę PitchShift w locie.")
+    else:
+        data = load_nsynth_data(data_path)
+        if "train" in data and "valid" in data and "test" in data:
+            train_wf, train_lbl = data["train"]["waveforms"], data["train"]["labels"]
+            val_wf, val_lbl = data["valid"]["waveforms"], data["valid"]["labels"]
+            test_wf, test_lbl = data["test"]["waveforms"], data["test"]["labels"]
+        else:
+            waveforms = data["waveforms"]
+            labels = data["labels"]
+            indices = np.arange(len(labels))
+            train_val_idx, test_idx = train_test_split(
+                indices, test_size=test_ratio, stratify=labels, random_state=seed
+            )
+            val_rel_size = val_ratio / (1.0 - test_ratio)
+            train_idx, val_idx = train_test_split(
+                train_val_idx, test_size=val_rel_size, stratify=[labels[i] for i in train_val_idx], random_state=seed
+            )
+            train_wf, train_lbl = [waveforms[i] for i in train_idx], [labels[i] for i in train_idx]
+            val_wf, val_lbl = [waveforms[i] for i in val_idx], [labels[i] for i in val_idx]
+            test_wf, test_lbl = [waveforms[i] for i in test_idx], [labels[i] for i in test_idx]
+
+        train_ds = NSynthDataset(
+            train_wf, train_lbl,
+            feature_extractor=feature_extractor,
+            augment_pitch=augment_train_pitch,
+            pitch_range=pitch_range,
+        )
+        val_ds = NSynthDataset(val_wf, val_lbl, feature_extractor=feature_extractor, augment_pitch=False)
+        test_ds = NSynthDataset(test_wf, test_lbl, feature_extractor=feature_extractor, augment_pitch=False)
+
+    pin = torch.cuda.is_available()
+    train_loader = DataLoader(train_ds, batch_size=batch_size, shuffle=True, num_workers=num_workers, pin_memory=pin)
+    val_loader = DataLoader(val_ds, batch_size=batch_size, shuffle=False, num_workers=num_workers, pin_memory=pin)
+    test_loader = DataLoader(test_ds, batch_size=batch_size, shuffle=False, num_workers=num_workers, pin_memory=pin)
 
     return train_loader, val_loader, test_loader, feature_extractor

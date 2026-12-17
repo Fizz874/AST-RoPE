@@ -4,6 +4,7 @@ __pycache__/
 
 # Duże pliki binarne (zbiory danych generowane przez data/create_subset.py i wagi modeli)
 data/*.pt
+data/*.npy
 checkpoints/
 *.pt
 *.pth
