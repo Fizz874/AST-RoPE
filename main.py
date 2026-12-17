@@ -49,8 +49,8 @@ def main():
         "--model",
         type=str,
         default="A",
-        choices=["A", "B", "C", "C2"],
-        help="Model variant: A (APE baseline), B (APE + pitch augmentation), C (2D RoPE), C2 (Log-Freq 2D RoPE)",
+        choices=["A", "B", "C", "C2", "D"],
+        help="Model variant: A (APE baseline), B (APE + pitch aug), C (2D RoPE), C2 (Log-Freq 2D RoPE), D (Log-Freq 2D RoPE + pitch aug)",
     )
     parser.add_argument("--epochs", type=int, default=5, help="Number of training epochs")
     parser.add_argument("--batch-size", type=int, default=32, help="Batch size")
@@ -67,8 +67,8 @@ def main():
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model_type = args.model.upper()
-    use_rope = model_type in ("C", "C2")
-    log_freq = (model_type == "C2")
+    use_rope = model_type in ("C", "C2", "D")
+    log_freq = model_type in ("C2", "D")
 
     # 1. Train or load saved weights
     if args.eval_only:

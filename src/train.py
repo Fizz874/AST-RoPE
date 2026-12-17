@@ -80,9 +80,9 @@ def run_training(
     print(f" AST Training | Variant: Model {model_type.upper()} | Device: {device.upper()}")
     print("=" * 70)
 
-    use_rope = model_type.upper() in ("C", "C2")
-    log_freq = model_type.upper() == "C2"
-    augment_pitch = (model_type.upper() == "B")
+    use_rope = model_type.upper() in ("C", "C2", "D")
+    log_freq = model_type.upper() in ("C2", "D")
+    augment_pitch = model_type.upper() in ("B", "D")
 
     print(f"  Config: RoPE={use_rope} (log_freq={log_freq}), PitchShift Augmentation={augment_pitch}")
 
@@ -145,8 +145,8 @@ if __name__ == "__main__":
         "--model",
         type=str,
         default="A",
-        choices=["A", "B", "C", "C2"],
-        help="Model variant: A (baseline), B (baseline+aug), C (2D RoPE), C2 (Log-Freq 2D RoPE)",
+        choices=["A", "B", "C", "C2", "D"],
+        help="Model variant: A (baseline), B (baseline+aug), C (2D RoPE), C2 (Log-Freq 2D RoPE), D (Log-Freq 2D RoPE + aug)",
     )
     parser.add_argument("--epochs", type=int, default=5, help="Number of epochs")
     parser.add_argument("--batch_size", type=int, default=32, help="Batch size")
