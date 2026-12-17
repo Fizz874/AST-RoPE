@@ -72,6 +72,9 @@ def run_training(
     epochs=5,
     batch_size=32,
     lr=5e-5,
+    rope_base=10000.0,
+    cosine_lr=False,
+    tag=None,
     data_path=None,
     save_dir="checkpoints",
 ):
@@ -84,7 +87,10 @@ def run_training(
     log_freq = model_type.upper() in ("C2", "D")
     augment_pitch = model_type.upper() in ("B", "D")
 
-    print(f"  Config: RoPE={use_rope} (log_freq={log_freq}), PitchShift Augmentation={augment_pitch}")
+    print(
+        f"  Config: RoPE={use_rope} (log_freq={log_freq}, base={rope_base}), "
+        f"PitchShift Augmentation={augment_pitch}, CosineLR={cosine_lr}"
+    )
 
     kwargs = {"batch_size": batch_size, "augment_train_pitch": augment_pitch}
     if data_path:
@@ -93,13 +99,26 @@ def run_training(
     train_loader, val_loader, test_loader, _ = get_dataloaders(**kwargs)
     print(f"  Dataset splits: Train={len(train_loader.dataset)}, Val={len(val_loader.dataset)}, Test={len(test_loader.dataset)}")
 
-    model = build_ast_model(num_classes=len(CLASS_NAMES), use_rope=use_rope, log_freq=log_freq, device=device)
+    model = build_ast_model(
+        num_classes=len(CLASS_NAMES),
+        use_rope=use_rope,
+        log_freq=log_freq,
+        rope_base=rope_base,
+        device=device,
+    )
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-2)
     criterion = nn.CrossEntropyLoss()
 
+    scheduler = None
+    if cosine_lr and epochs > 1:
+        warmup = torch.optim.lr_scheduler.LinearLR(optimizer, start_factor=0.1, total_iters=1)
+        cosine = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs - 1, eta_min=1e-6)
+        scheduler = torch.optim.lr_scheduler.SequentialLR(optimizer, schedulers=[warmup, cosine], milestones=[1])
+
     os.makedirs(save_dir, exist_ok=True)
     best_val_f1 = -1.0
-    best_model_path = os.path.join(save_dir, f"ast_model_{model_type.lower()}_best.pt")
+    suffix = f"_{tag}" if tag else ""
+    best_model_path = os.path.join(save_dir, f"ast_model_{model_type.lower()}{suffix}_best.pt")
 
     print("\n" + "-" * 75)
     print(f"{'Epoch':^7} | {'Train Loss':^11} | {'Train Acc':^10} | {'Val Loss':^10} | {'Val Acc':^9} | {'Val F1':^9} | {'Time':^7}")
@@ -110,6 +129,8 @@ def run_training(
         t0 = time.time()
         tr_loss, tr_acc, tr_f1 = train_one_epoch(model, train_loader, optimizer, criterion, device)
         vl_loss, vl_acc, vl_f1 = evaluate(model, val_loader, criterion, device)
+        if scheduler is not None:
+            scheduler.step()
         dur = time.time() - t0
 
         print(f"{ep:^7} | {tr_loss:^11.4f} | {tr_acc:^9.1f}% | {vl_loss:^10.4f} | {vl_acc:^8.1f}% | {vl_f1:^8.1f}% | {dur:^6.1f}s")
@@ -151,6 +172,9 @@ if __name__ == "__main__":
     parser.add_argument("--epochs", type=int, default=5, help="Number of epochs")
     parser.add_argument("--batch_size", type=int, default=32, help="Batch size")
     parser.add_argument("--lr", type=float, default=5e-5, help="Learning rate")
+    parser.add_argument("--rope-base", type=float, default=10000.0, help="RoPE frequency base (e.g. 100.0 or 10000.0)")
+    parser.add_argument("--cosine-lr", action="store_true", help="Enable 1-epoch linear warmup + CosineAnnealingLR")
+    parser.add_argument("--tag", type=str, default=None, help="Optional suffix for checkpoint filename")
     parser.add_argument("--save_dir", type=str, default="checkpoints", help="Checkpoint output directory")
     args = parser.parse_args()
 
@@ -159,5 +183,8 @@ if __name__ == "__main__":
         epochs=args.epochs,
         batch_size=args.batch_size,
         lr=args.lr,
+        rope_base=args.rope_base,
+        cosine_lr=args.cosine_lr,
+        tag=args.tag,
         save_dir=args.save_dir,
     )

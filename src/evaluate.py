@@ -164,6 +164,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Pitch-shift OOD evaluation for AST models")
     parser.add_argument("--checkpoint", type=str, required=True, help="Path to saved .pt checkpoint")
     parser.add_argument("--model_type", type=str, default="A", choices=["A", "B", "C", "C2", "D"], help="Model variant")
+    parser.add_argument("--rope-base", type=float, default=10000.0, help="RoPE frequency base")
     parser.add_argument("--data_path", type=str, default=DEFAULT_DATA_PATH)
     parser.add_argument("--output_json", type=str, default="results/eval_results.json")
     args = parser.parse_args()
@@ -186,7 +187,13 @@ if __name__ == "__main__":
     model_type = args.model_type.upper()
     use_rope = model_type in ("C", "C2", "D")
     log_freq = model_type in ("C2", "D")
-    model = build_ast_model(num_classes=len(CLASS_NAMES), use_rope=use_rope, log_freq=log_freq, device=device)
+    model = build_ast_model(
+        num_classes=len(CLASS_NAMES),
+        use_rope=use_rope,
+        log_freq=log_freq,
+        rope_base=args.rope_base,
+        device=device,
+    )
 
     ckpt = torch.load(args.checkpoint, map_location=device, weights_only=False)
     if "model_state_dict" in ckpt:

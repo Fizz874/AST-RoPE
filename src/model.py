@@ -140,7 +140,7 @@ def inject_2d_rope(
         attn.forward = types.MethodType(_rope_attention_forward, attn)
 
 
-def build_ast_model(num_classes=6, use_rope=False, log_freq=False, max_length=398, device=None):
+def build_ast_model(num_classes=6, use_rope=False, log_freq=False, rope_base=10000.0, max_length=398, device=None):
     """
     Builds and configures an AST model optimized for 398 time frames:
     - Model A/B (use_rope=False): truncated static APE from 1214 to 470 tokens
@@ -171,9 +171,9 @@ def build_ast_model(num_classes=6, use_rope=False, log_freq=False, max_length=39
         model.audio_spectrogram_transformer.embeddings.position_embeddings = nn.Parameter(new_pos_embed)
         model.config.max_length = max_length
 
-    # 2. Optionally inject 2D RoPE (Model C / C2)
+    # 2. Optionally inject 2D RoPE (Model C / C2 / D)
     if use_rope:
-        inject_2d_rope(model, f_dim=f_dim, t_dim=t_dim, log_freq=log_freq)
+        inject_2d_rope(model, f_dim=f_dim, t_dim=t_dim, base=rope_base, log_freq=log_freq)
 
     # 3. Replace classification head for num_classes
     model.classifier.dense = nn.Linear(model.config.hidden_size, num_classes)

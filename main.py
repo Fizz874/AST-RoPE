@@ -55,6 +55,9 @@ def main():
     parser.add_argument("--epochs", type=int, default=5, help="Number of training epochs")
     parser.add_argument("--batch-size", type=int, default=32, help="Batch size")
     parser.add_argument("--lr", type=float, default=5e-5, help="Learning rate")
+    parser.add_argument("--rope-base", type=float, default=10000.0, help="RoPE frequency base (e.g. 100.0 or 10000.0)")
+    parser.add_argument("--cosine-lr", action="store_true", help="Enable 1-epoch linear warmup + CosineAnnealingLR")
+    parser.add_argument("--tag", type=str, default=None, help="Optional suffix for saved checkpoints, JSON, and plots")
     parser.add_argument("--checkpoint", type=str, default=None, help="Path to saved .pt weights (for evaluation)")
     parser.add_argument("--eval-only", action="store_true", help="Skip training and run evaluation from --checkpoint")
     parser.add_argument("--save-dir", type=str, default=os.path.join(BASE_DIR, "checkpoints"), help="Directory for model checkpoints")
@@ -74,7 +77,13 @@ def main():
     if args.eval_only:
         if not args.checkpoint or not os.path.exists(args.checkpoint):
             raise FileNotFoundError("In --eval-only mode, please provide an existing --checkpoint path.")
-        model = build_ast_model(num_classes=len(CLASS_NAMES), use_rope=use_rope, log_freq=log_freq, device=device)
+        model = build_ast_model(
+            num_classes=len(CLASS_NAMES),
+            use_rope=use_rope,
+            log_freq=log_freq,
+            rope_base=args.rope_base,
+            device=device,
+        )
         ckpt = torch.load(args.checkpoint, map_location=device, weights_only=False)
         state_dict = ckpt["model_state_dict"] if "model_state_dict" in ckpt else ckpt
         model.load_state_dict(state_dict)
@@ -85,6 +94,9 @@ def main():
             epochs=args.epochs,
             batch_size=args.batch_size,
             lr=args.lr,
+            rope_base=args.rope_base,
+            cosine_lr=args.cosine_lr,
+            tag=args.tag,
             data_path=DEFAULT_DATA_PATH,
             save_dir=args.save_dir,
         )
@@ -129,8 +141,9 @@ def main():
 
     # 4. Save evaluation results and robustness plot
     os.makedirs(args.results_dir, exist_ok=True)
-    plot_path = os.path.join(args.results_dir, f"model_{model_type.lower()}_robustness.png")
-    json_path = os.path.join(args.results_dir, f"model_{model_type.lower()}_results.json")
+    suffix = f"_{args.tag}" if args.tag else ""
+    plot_path = os.path.join(args.results_dir, f"model_{model_type.lower()}{suffix}_robustness.png")
+    json_path = os.path.join(args.results_dir, f"model_{model_type.lower()}{suffix}_results.json")
 
     plot_comparison({f"Model {model_type}": synth_results}, output_path=plot_path)
     with open(json_path, "w", encoding="utf-8") as f:
