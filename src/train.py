@@ -8,6 +8,7 @@ from sklearn.metrics import accuracy_score, f1_score
 from dataset import get_dataloaders, CLASS_NAMES
 from model import build_ast_model
 
+
 def train_one_epoch(model, loader, optimizer, criterion, device):
     model.train()
     total_loss = 0.0
@@ -18,7 +19,7 @@ def train_one_epoch(model, loader, optimizer, criterion, device):
         optimizer.zero_grad()
 
         if device == "cuda":
-            with torch.amp.autocast('cuda', dtype=torch.bfloat16):
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16):
                 outputs = model(batch_x)
                 loss = criterion(outputs.logits, batch_y)
         else:
@@ -48,7 +49,7 @@ def evaluate(model, loader, criterion, device):
         for batch_x, batch_y in loader:
             batch_x, batch_y = batch_x.to(device), batch_y.to(device)
             if device == "cuda":
-                with torch.amp.autocast('cuda', dtype=torch.bfloat16):
+                with torch.amp.autocast("cuda", dtype=torch.bfloat16):
                     outputs = model(batch_x)
                     loss = criterion(outputs.logits, batch_y)
             else:
@@ -72,25 +73,25 @@ def run_training(
     batch_size=32,
     lr=5e-5,
     data_path=None,
-    save_dir="checkpoints"
+    save_dir="checkpoints",
 ):
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print("\n" + "=" * 70)
-    print(f" Trening AST | Wariant: Model {model_type.upper()} | Urządzenie: {device.upper()}")
+    print(f" AST Training | Variant: Model {model_type.upper()} | Device: {device.upper()}")
     print("=" * 70)
 
     use_rope = model_type.upper() in ("C", "C2")
     log_freq = model_type.upper() == "C2"
     augment_pitch = (model_type.upper() == "B")
 
-    print(f"  Konfiguracja: RoPE={use_rope} (log_freq={log_freq}), Augmentacja PitchShift={augment_pitch}")
+    print(f"  Config: RoPE={use_rope} (log_freq={log_freq}), PitchShift Augmentation={augment_pitch}")
 
     kwargs = {"batch_size": batch_size, "augment_train_pitch": augment_pitch}
     if data_path:
         kwargs["data_path"] = data_path
 
     train_loader, val_loader, test_loader, _ = get_dataloaders(**kwargs)
-    print(f"  Zbiór danych: Train={len(train_loader.dataset)}, Val={len(val_loader.dataset)}, Test={len(test_loader.dataset)}")
+    print(f"  Dataset splits: Train={len(train_loader.dataset)}, Val={len(val_loader.dataset)}, Test={len(test_loader.dataset)}")
 
     model = build_ast_model(num_classes=len(CLASS_NAMES), use_rope=use_rope, log_freq=log_freq, device=device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-2)
@@ -101,7 +102,7 @@ def run_training(
     best_model_path = os.path.join(save_dir, f"ast_model_{model_type.lower()}_best.pt")
 
     print("\n" + "-" * 75)
-    print(f"{'Epoka':^7} | {'Train Loss':^11} | {'Train Acc':^10} | {'Val Loss':^10} | {'Val Acc':^9} | {'Val F1':^9} | {'Czas':^7}")
+    print(f"{'Epoch':^7} | {'Train Loss':^11} | {'Train Acc':^10} | {'Val Loss':^10} | {'Val Acc':^9} | {'Val F1':^9} | {'Time':^7}")
     print("-" * 75)
 
     start_total = time.time()
@@ -120,31 +121,37 @@ def run_training(
                 "model_type": model_type,
                 "val_acc": vl_acc,
                 "val_f1": vl_f1,
-                "epoch": ep
+                "epoch": ep,
             }, best_model_path)
 
     print("-" * 75)
-    print(f"Trening ukończony w {time.time() - start_total:.1f} s. Najlepszy model zapisany w: {best_model_path}")
+    print(f"Training completed in {time.time() - start_total:.1f} s. Best checkpoint saved to: {best_model_path}")
 
-    # Wczytanie wag najlepszego modelu z walidacji przed testem końcowym
+    # Load best validation weights before final in-distribution test
     if os.path.exists(best_model_path):
         ckpt = torch.load(best_model_path, map_location=device, weights_only=False)
         model.load_state_dict(ckpt["model_state_dict"])
 
-    # Test na zbiorze testowym (shift = 0)
+    # Evaluate on held-out test set (shift = 0)
     test_loss, test_acc, test_f1 = evaluate(model, test_loader, criterion, device)
-    print(f"\nWyniki na zbiorze testowym (shift = 0):")
+    print("\nTest set results (shift = 0):")
     print(f"  Accuracy: {test_acc:.2f}% | Macro F1: {test_f1:.2f}% | Loss: {test_loss:.4f}\n")
     return model, best_model_path
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Trening modeli AST dla projektu RoPE")
-    parser.add_argument("--model", type=str, default="A", choices=["A", "B", "C", "C2"], help="Wariant modelu: A (baseline), B (baseline+aug), C (2D RoPE), C2 (Log-Freq 2D RoPE)")
-    parser.add_argument("--epochs", type=int, default=5, help="Liczba epok")
-    parser.add_argument("--batch_size", type=int, default=32, help="Wielkość batcha")
-    parser.add_argument("--lr", type=float, default=5e-5, help="Współczynnik uczenia")
-    parser.add_argument("--save_dir", type=str, default="checkpoints", help="Katalog zapisu wag")
+    parser = argparse.ArgumentParser(description="Train AST models for the AST-RoPE project")
+    parser.add_argument(
+        "--model",
+        type=str,
+        default="A",
+        choices=["A", "B", "C", "C2"],
+        help="Model variant: A (baseline), B (baseline+aug), C (2D RoPE), C2 (Log-Freq 2D RoPE)",
+    )
+    parser.add_argument("--epochs", type=int, default=5, help="Number of epochs")
+    parser.add_argument("--batch_size", type=int, default=32, help="Batch size")
+    parser.add_argument("--lr", type=float, default=5e-5, help="Learning rate")
+    parser.add_argument("--save_dir", type=str, default="checkpoints", help="Checkpoint output directory")
     args = parser.parse_args()
 
     run_training(
@@ -152,5 +159,5 @@ if __name__ == "__main__":
         epochs=args.epochs,
         batch_size=args.batch_size,
         lr=args.lr,
-        save_dir=args.save_dir
+        save_dir=args.save_dir,
     )

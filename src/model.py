@@ -20,8 +20,8 @@ def get_mel_log_freq_coords(
     f_max: float = 8000.0,
 ) -> torch.Tensor:
     """
-    Wylicza współrzędne log2(f_p) [w oktawach] dla środków f_dim kafelków na skali Kaldi Mel.
-    Kafelek p obejmuje biny [p*stride, p*stride + patch_size - 1], środek: p*stride + (patch_size - 1) / 2.
+    Computes log2(f_p) coordinates [in octaves] for the centers of f_dim patches on the Kaldi Mel scale.
+    Patch p covers Mel bins [p*stride, p*stride + patch_size - 1] with center p*stride + (patch_size - 1) / 2.
     """
     mel_lo = 1127.0 * math.log(1.0 + f_min / 700.0)
     mel_hi = 1127.0 * math.log(1.0 + f_max / 700.0)
@@ -38,11 +38,11 @@ def get_mel_log_freq_coords(
 
 def get_2d_rope(head_dim: int, f_dim: int, t_dim: int, base: float = 10000.0, log_freq: bool = False):
     """
-    Generuje tablice cos i sin o kształcie (f_dim * t_dim, head_dim) dla osiowego 2D RoPE.
-    Pierwsza połowa head_dim koduje oś częstotliwości (F), druga oś czasu (T).
-    Gdy log_freq=True, oś F używa log2(f_p) zamiast indeksów 0..f_dim-1.
+    Generates cos and sin tables of shape (f_dim * t_dim, head_dim) for axial 2D RoPE.
+    The first half of head_dim encodes frequency (F), and the second half encodes time (T).
+    When log_freq=True, the F axis uses log2(f_p) instead of integer indices 0..f_dim-1.
     """
-    assert head_dim % 4 == 0, "head_dim musi być podzielne przez 4 (2 osie × pary 2D)."
+    assert head_dim % 4 == 0, "head_dim must be divisible by 4 (2 axes x 2D pairs)."
     d_half = head_dim // 2
 
     inv_freq = 1.0 / (base ** (torch.arange(0, d_half, 2).float() / d_half))
@@ -56,7 +56,7 @@ def get_2d_rope(head_dim: int, f_dim: int, t_dim: int, base: float = 10000.0, lo
     grid_t = angles_t[None, :, :].expand(f_dim, t_dim, -1)
     grid_angles = torch.cat([grid_f, grid_t], dim=-1)
 
-    # Kolejność row-major (najpierw F, potem T) zgodna z ASTPatchEmbeddings.forward
+    # Row-major order (F first, then T) matching ASTPatchEmbeddings.forward
     seq_angles = grid_angles.reshape(f_dim * t_dim, d_half)
     cos = torch.repeat_interleave(torch.cos(seq_angles), 2, dim=-1)
     sin = torch.repeat_interleave(torch.sin(seq_angles), 2, dim=-1)
@@ -64,14 +64,14 @@ def get_2d_rope(head_dim: int, f_dim: int, t_dim: int, base: float = 10000.0, lo
 
 
 def rotate_half(x: torch.Tensor) -> torch.Tensor:
-    """Obraca każdą parę współrzędnych (a, b) -> (-b, a)."""
+    """Rotates each coordinate pair (a, b) -> (-b, a)."""
     x1 = x[..., 0::2]
     x2 = x[..., 1::2]
     return torch.stack((-x2, x1), dim=-1).flatten(-2)
 
 
 def apply_2d_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
-    """Stosuje obrót 2D RoPE do wektorów Q lub K z zachowaniem typu (np. bfloat16)."""
+    """Applies 2D RoPE rotation to Q or K while preserving dtype (e.g., bfloat16)."""
     return (x * cos.to(x.dtype)) + (rotate_half(x) * sin.to(x.dtype))
 
 
@@ -81,7 +81,7 @@ def _rope_attention_forward(
     attention_mask: torch.Tensor | None = None,
     **kwargs,
 ):
-    """Zastępczy forward dla ASTAttention z rotacją 2D RoPE na kafelkach (indeksy 2:)."""
+    """Replacement forward for ASTAttention applying 2D RoPE to patch tokens (indices 2:)."""
     input_shape = hidden_states.shape[:-1]
     hidden_shape = (*input_shape, -1, self.head_dim)
 
@@ -89,7 +89,7 @@ def _rope_attention_forward(
     key_states = self.k_proj(hidden_states).view(hidden_shape).transpose(1, 2)
     value_states = self.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
 
-    # Tokeny specjalne [CLS] i [DIST] (:2) zostają bez rotacji
+    # Keep special tokens [CLS] and [DIST] (:2) unrotated
     q_special, q_patches = query_states[:, :, :2, :], query_states[:, :, 2:, :]
     k_special, k_patches = key_states[:, :, :2, :], key_states[:, :, 2:, :]
     query_states = torch.cat([q_special, apply_2d_rope(q_patches, self.rope_cos, self.rope_sin)], dim=2)
@@ -123,8 +123,8 @@ def inject_2d_rope(
     log_freq: bool = False,
 ):
     """
-    Wyłącza statyczne pozycje APE (zeruje i zamraża) oraz wstrzykuje 2D RoPE
-    do wszystkich warstw uwagi w modelu AST.
+    Disables static APE (zeros and freezes position_embeddings) and injects 2D RoPE
+    into all attention layers of the AST model.
     """
     pos_embed = model.audio_spectrogram_transformer.embeddings.position_embeddings
     pos_embed.data.zero_()
@@ -140,13 +140,13 @@ def inject_2d_rope(
         attn.forward = types.MethodType(_rope_attention_forward, attn)
 
 
-def build_ast_model(num_classes=4, use_rope=False, log_freq=False, max_length=398, device=None):
+def build_ast_model(num_classes=6, use_rope=False, log_freq=False, max_length=398, device=None):
     """
-    Buduje i konfiguruje model AST zoptymalizowany pod długość 398 klatek:
-    - Model A/B (use_rope=False): przycięte statyczne wagi pozycji APE z 1214 do 470 tokenów
-    - Model C (use_rope=True, log_freq=False): standardowe 2D RoPE (0..11)
+    Builds and configures an AST model optimized for 398 time frames:
+    - Model A/B (use_rope=False): truncated static APE from 1214 to 470 tokens
+    - Model C (use_rope=True, log_freq=False): standard 2D RoPE (0..11)
     - Model C2 (use_rope=True, log_freq=True): Log-Frequency 2D RoPE (log2(f_p))
-    - Wymiana warstwy klasyfikacyjnej na num_classes klas instrumentów
+    - Replaces the classification head for num_classes instrument families
     """
     if device is None:
         device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -156,29 +156,28 @@ def build_ast_model(num_classes=4, use_rope=False, log_freq=False, max_length=39
     f_dim = 12
     t_dim = (max_length - 16) // 10 + 1
 
-    # 1. Przycięcie osi czasu APE z 1024 do max_length (398 klatek daje 39 kafelków)
+    # 1. Truncate time axis of APE from 1024 to max_length (398 frames -> 39 patches)
     if max_length != 1024:
         orig_pos = model.audio_spectrogram_transformer.embeddings.position_embeddings.data  # (1, 1214, 768)
-        cls_dist = orig_pos[:, :2, :]  # (1, 2, 768) - tokeny specjalne [CLS] i [DIST]
-        patches = orig_pos[:, 2:, :]    # (1, 1212, 768)
+        cls_dist = orig_pos[:, :2, :]  # (1, 2, 768) - special tokens [CLS] and [DIST]
+        patches = orig_pos[:, 2:, :]   # (1, 1212, 768)
 
-        # Siatka 2D: (1, F=12, T=101, 768)
+        # 2D patch grid: (1, F=12, T=101, 768)
         patches_grid = patches.view(1, f_dim, 101, -1)
-        patches_cut = patches_grid[:, :, :t_dim, :]  # (1, 12, 39, 768)
+        patches_cut = patches_grid[:, :, :t_dim, :]            # (1, 12, 39, 768)
         new_patches = patches_cut.reshape(1, f_dim * t_dim, -1)  # (1, 468, 768)
 
         new_pos_embed = torch.cat([cls_dist, new_patches], dim=1)  # (1, 470, 768)
         model.audio_spectrogram_transformer.embeddings.position_embeddings = nn.Parameter(new_pos_embed)
         model.config.max_length = max_length
 
-    # 2. Opcjonalne wstrzyknięcie 2D RoPE (Model C / C2)
+    # 2. Optionally inject 2D RoPE (Model C / C2)
     if use_rope:
         inject_2d_rope(model, f_dim=f_dim, t_dim=t_dim, log_freq=log_freq)
 
-    # 3. Wymiana głowicy klasyfikacyjnej na num_classes klas
+    # 3. Replace classification head for num_classes
     model.classifier.dense = nn.Linear(model.config.hidden_size, num_classes)
     model.num_labels = num_classes
 
     model.to(device)
     return model
-

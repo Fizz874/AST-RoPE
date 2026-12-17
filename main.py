@@ -1,14 +1,14 @@
 """
-Uniwersalny punkt wejścia do eksperymentów z Audio Spectrogram Transformer (AST) na zbiorze NSynth.
+Unified entry point for Audio Spectrogram Transformer (AST) experiments on NSynth.
 
-Przykłady użycia:
-  1. Przygotowanie danych (pobranie podzbiorów MIDI 48-59 oraz Natural OOD):
+Usage examples:
+  1. Prepare dataset (6-class balanced group splits in MIDI 48-59 + Natural OOD):
      python main.py --prepare-data
 
-  2. Trening + pełna ewaluacja (Syntetyczny PitchShift OOD oraz Natural OOD):
-     python main.py --model A --epochs 5
+  2. Train + full evaluation (Synthetic PitchShift OOD and Natural OOD):
+     python main.py --model A --epochs 10
 
-  3. Sama ewaluacja zapisanego checkpointu:
+  3. Evaluate a saved checkpoint only:
      python main.py --model A --checkpoint checkpoints/ast_model_a_best.pt --eval-only
 """
 
@@ -36,23 +36,29 @@ from evaluate import evaluate_on_pitch_shifts, evaluate_natural_ood, plot_compar
 
 def ensure_data_exists(prepare_flag: bool):
     if prepare_flag or not os.path.exists(DEFAULT_DATA_PATH) or not os.path.exists(DEFAULT_NATURAL_OOD_PATH):
-        print("Generowanie 6-klasowych podzbiorów NSynth (GroupShuffleSplit po instrumencie)...")
+        print("Generating 6-class NSynth subsets (deterministic group split by instrument)...")
         sys.path.insert(0, os.path.join(BASE_DIR, "data"))
         from create_subset import create_balanced_group_datasets
         create_balanced_group_datasets(output_dir=os.path.join(BASE_DIR, "data"))
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Trening i ewaluacja modeli AST na zbiorze NSynth")
-    parser.add_argument("--prepare-data", action="store_true", help="Pobierz i wygeneruj podzbiory NSynth (.pt)")
-    parser.add_argument("--model", type=str, default="A", choices=["A", "B", "C", "C2"], help="Wariant modelu: A (baseline), B (augmentacja), C (2D RoPE), C2 (Log-Freq 2D RoPE)")
-    parser.add_argument("--epochs", type=int, default=5, help="Liczba epok treningu")
-    parser.add_argument("--batch-size", type=int, default=32, help="Wielkość batcha")
-    parser.add_argument("--lr", type=float, default=5e-5, help="Współczynnik uczenia (learning rate)")
-    parser.add_argument("--checkpoint", type=str, default=None, help="Ścieżka do zapisanych wag .pt (do ewaluacji)")
-    parser.add_argument("--eval-only", action="store_true", help="Pomiń trening i uruchom tylko ewaluację z --checkpoint")
-    parser.add_argument("--save-dir", type=str, default=os.path.join(BASE_DIR, "checkpoints"), help="Katalog zapisu wag")
-    parser.add_argument("--results-dir", type=str, default=os.path.join(BASE_DIR, "results"), help="Katalog zapisu wyników i wykresów")
+    parser = argparse.ArgumentParser(description="Training and OOD evaluation of AST models on NSynth")
+    parser.add_argument("--prepare-data", action="store_true", help="Download and generate NSynth subsets (.pt)")
+    parser.add_argument(
+        "--model",
+        type=str,
+        default="A",
+        choices=["A", "B", "C", "C2"],
+        help="Model variant: A (APE baseline), B (APE + pitch augmentation), C (2D RoPE), C2 (Log-Freq 2D RoPE)",
+    )
+    parser.add_argument("--epochs", type=int, default=5, help="Number of training epochs")
+    parser.add_argument("--batch-size", type=int, default=32, help="Batch size")
+    parser.add_argument("--lr", type=float, default=5e-5, help="Learning rate")
+    parser.add_argument("--checkpoint", type=str, default=None, help="Path to saved .pt weights (for evaluation)")
+    parser.add_argument("--eval-only", action="store_true", help="Skip training and run evaluation from --checkpoint")
+    parser.add_argument("--save-dir", type=str, default=os.path.join(BASE_DIR, "checkpoints"), help="Directory for model checkpoints")
+    parser.add_argument("--results-dir", type=str, default=os.path.join(BASE_DIR, "results"), help="Directory for evaluation JSON and plots")
     args = parser.parse_args()
 
     ensure_data_exists(args.prepare_data)
@@ -64,15 +70,15 @@ def main():
     use_rope = model_type in ("C", "C2")
     log_freq = (model_type == "C2")
 
-    # 1. Trening lub załadowanie wag
+    # 1. Train or load saved weights
     if args.eval_only:
         if not args.checkpoint or not os.path.exists(args.checkpoint):
-            raise FileNotFoundError("W trybie --eval-only podaj istniejącą ścieżkę --checkpoint.")
+            raise FileNotFoundError("In --eval-only mode, please provide an existing --checkpoint path.")
         model = build_ast_model(num_classes=len(CLASS_NAMES), use_rope=use_rope, log_freq=log_freq, device=device)
         ckpt = torch.load(args.checkpoint, map_location=device, weights_only=False)
         state_dict = ckpt["model_state_dict"] if "model_state_dict" in ckpt else ckpt
         model.load_state_dict(state_dict)
-        print(f"Załadowano wagi modelu {model_type} z: {args.checkpoint}")
+        print(f"Loaded Model {model_type} weights from: {args.checkpoint}")
     else:
         model, best_path = run_training(
             model_type=model_type,
@@ -82,11 +88,11 @@ def main():
             data_path=DEFAULT_DATA_PATH,
             save_dir=args.save_dir,
         )
-        # Ładujemy najlepsze wagi z walidacji do ewaluacji OOD
+        # Load the best validation checkpoint before OOD evaluation
         ckpt = torch.load(best_path, map_location=device, weights_only=False)
         model.load_state_dict(ckpt["model_state_dict"])
 
-    # 2. Ewaluacja na wyizolowanym zbiorze testowym (Syntetyczny PitchShift OOD)
+    # 2. Synthetic PitchShift OOD evaluation on the held-out test set
     _, _, test_loader, feature_extractor = get_dataloaders(
         data_path=DEFAULT_DATA_PATH,
         batch_size=args.batch_size,
@@ -111,7 +117,7 @@ def main():
         batch_size=args.batch_size,
     )
 
-    # 3. Ewaluacja na prawdziwych nagraniach z innych oktaw (Natural OOD)
+    # 3. Natural OOD evaluation on real recordings from adjacent octaves
     natural_ood = load_natural_ood_data(DEFAULT_NATURAL_OOD_PATH)
     natural_results = evaluate_natural_ood(
         model,
@@ -121,7 +127,7 @@ def main():
         batch_size=args.batch_size,
     )
 
-    # 4. Zapis wyników i wykresu
+    # 4. Save evaluation results and robustness plot
     os.makedirs(args.results_dir, exist_ok=True)
     plot_path = os.path.join(args.results_dir, f"model_{model_type.lower()}_robustness.png")
     json_path = os.path.join(args.results_dir, f"model_{model_type.lower()}_results.json")
@@ -137,7 +143,7 @@ def main():
             f,
             indent=2,
         )
-    print(f"Zapisano wyniki JSON do: {json_path}")
+    print(f"Saved JSON results to: {json_path}")
 
 
 if __name__ == "__main__":

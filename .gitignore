@@ -1,24 +1,24 @@
-# Cache Pythona
+# Python cache
 __pycache__/
 *.py[cod]
 
-# Duże pliki binarne (zbiory danych generowane przez data/create_subset.py i wagi modeli)
+# Large binary files (generated datasets and model checkpoints)
 data/*.pt
 data/*.npy
 checkpoints/
 *.pt
 *.pth
 
-# Wygenerowane wykresy i tymczasowe wyniki eksperymentów
+# Generated plots and temporary experiment outputs
 results/
 
-# Archiwum, brudnopisy i tymczasowe narzędzia diagnostyczne
+# Archive, drafts, and diagnostic prototypes
 archive/
 prototype/
 docs/
 NOTATKA_DLA_ZESPOLU.md
 
-# Środowiska i IDE
+# Virtual environments and IDE settings
 .venv/
 venv/
 .vscode/

@@ -1,5 +1,5 @@
-# Wymagania projektowe: Audio Spectrogram Transformer (AST) na zbiorze NSynth
-# Zamrożone/minimalne wersje bibliotek zapewniają stabilność potoku DSP i torchaudio
+# Project dependencies: Audio Spectrogram Transformer (AST) on NSynth
+# Pinned/minimum versions ensure stability of the DSP and torchaudio pipeline
 
 torch>=2.5.0
 torchaudio>=2.5.0
