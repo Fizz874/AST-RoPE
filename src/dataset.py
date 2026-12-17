@@ -176,7 +176,7 @@ def load_natural_ood_data(data_path=DEFAULT_NATURAL_OOD_PATH):
 
 
 def get_dataloaders(
-    data_path=DEFAULT_DATA_PATH,
+    data_path=None,
     batch_size=32,
     augment_train_pitch=False,
     pitch_range=(-6, 6),
@@ -185,14 +185,21 @@ def get_dataloaders(
     seed=42,
     num_workers=0,
     use_precomputed=True,
-    specs_path=DEFAULT_SPECS_PATH,
-    aug_mmap_path=DEFAULT_AUG_MMAP_PATH,
+    specs_path=None,
+    aug_mmap_path=None,
 ):
     """
     Tworzy DataLoadery dla zbiorów: treningowego, walidacyjnego i testowego.
     Automatycznie wykorzystuje prekomputowane Mel-spektrogramy float16 (jeśli istnieją),
     a w przeciwnym razie wraca do surowych waveformów (NSynthDataset).
     """
+    if data_path is None:
+        data_path = DEFAULT_DATA_PATH
+    if specs_path is None:
+        specs_path = DEFAULT_SPECS_PATH
+    if aug_mmap_path is None:
+        aug_mmap_path = DEFAULT_AUG_MMAP_PATH
+
     feature_extractor = ASTFeatureExtractor.from_pretrained(
         MODEL_NAME,
         max_length=MAX_LENGTH

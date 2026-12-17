@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 import torch
 from datasets import load_dataset
+from huggingface_hub import list_repo_files
 
 TARGET_FAMILIES = {0: "Bass", 4: "Keyboard", 5: "Mallet", 6: "Organ", 7: "Reed", 8: "String"}
 CLASS_NAMES = ["Bass", "Keyboard", "Mallet", "Organ", "Reed", "String"]
@@ -30,12 +31,30 @@ def _fix_length(arr: np.ndarray, target_len: int = TARGET_SAMPLES) -> np.ndarray
     return arr[:target_len]
 
 
-def collect_metadata(repo_id: str = "jg583/NSynth") -> pd.DataFrame:
+def get_parquet_data_files(repo_id: str = "jg583/NSynth") -> dict[str, list[str]]:
+    """Pobiera dokładne ścieżki plików .parquet z repozytorium HF (omija przestarzały skrypt NSynth.py)."""
+    files = list_repo_files(repo_id, repo_type="dataset")
+    data_files = {
+        "train": sorted(f"hf://datasets/{repo_id}/{f}" for f in files if f.startswith("data/train/") and f.endswith(".parquet")),
+        "validation": sorted(
+            f"hf://datasets/{repo_id}/{f}"
+            for f in files
+            if (f.startswith("data/valid/") or f.startswith("data/validation/")) and f.endswith(".parquet")
+        ),
+        "test": sorted(f"hf://datasets/{repo_id}/{f}" for f in files if f.startswith("data/test/") and f.endswith(".parquet")),
+    }
+    for split_name, paths in data_files.items():
+        if not paths:
+            raise FileNotFoundError(f"Nie znaleziono plików .parquet dla splitu '{split_name}' w {repo_id}.")
+    return data_files
+
+
+def collect_metadata(data_files: dict[str, list[str]]) -> pd.DataFrame:
     """Przelot 1: zbiera wyłącznie metadane (bez dekodowania audio) ze wszystkich 3 splitów."""
     records = []
     for split_name in ("train", "validation", "test"):
-        print(f"  [Metadane] Skanowanie splitu '{split_name}' (streaming)...")
-        ds = load_dataset(repo_id, split=split_name, streaming=True)
+        print(f"  [Metadane] Skanowanie splitu '{split_name}' (streaming parquet)...")
+        ds = load_dataset("parquet", data_files=data_files, split=split_name, streaming=True)
         ds = ds.select_columns(["instrument_family", "instrument", "pitch"])
         for idx, row in enumerate(ds):
             fam = int(row["instrument_family"])
@@ -139,7 +158,7 @@ def balance_bucket(df_bucket: pd.DataFrame, bucket_name: str, seed: int = 42, ma
     return pd.concat(parts, ignore_index=True)
 
 
-def fetch_audio_for_selected(selected_df: pd.DataFrame, repo_id: str = "jg583/NSynth"):
+def fetch_audio_for_selected(selected_df: pd.DataFrame, data_files: dict[str, list[str]]):
     """Przelot 2: pobiera audio wyłącznie dla wybranych wierszy i układa je w 5 docelowych koszyków."""
     buckets = {
         name: {"waveforms": [], "labels": [], "pitches": [], "class_names": CLASS_NAMES}
@@ -158,7 +177,7 @@ def fetch_audio_for_selected(selected_df: pd.DataFrame, repo_id: str = "jg583/NS
         max_idx = max(needed.keys())
         print(f"  [Audio] Pobieranie {len(needed)} wybranych próbek ze splitu '{hf_split}'...")
 
-        ds = load_dataset(repo_id, split=hf_split, streaming=True)
+        ds = load_dataset("parquet", data_files=data_files, split=hf_split, streaming=True)
         for idx, row in enumerate(ds):
             if idx in needed:
                 bucket_name, label, pitch = needed[idx]
@@ -181,8 +200,9 @@ def create_balanced_group_datasets(
         output_dir = os.path.dirname(os.path.abspath(__file__))
     os.makedirs(output_dir, exist_ok=True)
 
-    print("Krok 1/4: Zbieranie metadanych z oficjalnych splitów jg583/NSynth...")
-    df = collect_metadata()
+    print("Krok 1/4: Zbieranie metadanych z oficjalnych plików .parquet jg583/NSynth...")
+    data_files = get_parquet_data_files()
+    df = collect_metadata(data_files)
 
     print("\nKrok 2/4: Deterministyczny podział instrumentów 70/15/15 (greedy per klasa)...")
     train_insts, valid_insts, test_insts = split_instruments_by_class(df)
@@ -206,7 +226,7 @@ def create_balanced_group_datasets(
     ], ignore_index=True)
 
     print("\nKrok 4/4: Pobieranie audio dla wybranych próbek i zapis do .pt...")
-    buckets = fetch_audio_for_selected(selected_df)
+    buckets = fetch_audio_for_selected(selected_df, data_files)
 
     splits_path = os.path.join(output_dir, "nsynth_6class_splits.pt")
     torch.save({

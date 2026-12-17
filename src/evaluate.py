@@ -8,7 +8,7 @@ import numpy as np
 from sklearn.metrics import accuracy_score, balanced_accuracy_score, f1_score
 from transformers import ASTFeatureExtractor
 
-from dataset import get_dataloaders, CLASS_NAMES, DEFAULT_DATA_PATH, pitch_shift
+from dataset import get_dataloaders, CLASS_NAMES, DEFAULT_DATA_PATH, load_nsynth_data, pitch_shift
 from model import build_ast_model
 
 MODEL_NAME = "MIT/ast-finetuned-audioset-10-10-0.4593"
@@ -167,23 +167,30 @@ def plot_comparison(results_dict, output_path="results/pitch_shift_robustness.pn
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Ewaluacja OOD odporności na pitch-shift")
     parser.add_argument("--checkpoint", type=str, required=True, help="Ścieżka do zapisanego checkpointu .pt")
-    parser.add_argument("--model_type", type=str, default="A", choices=["A", "B", "C"], help="Wariant modelu")
+    parser.add_argument("--model_type", type=str, default="A", choices=["A", "B", "C", "C2"], help="Wariant modelu")
     parser.add_argument("--data_path", type=str, default=DEFAULT_DATA_PATH)
     parser.add_argument("--output_json", type=str, default="results/eval_results.json")
     args = parser.parse_args()
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
 
-    # Pobieramy dokładnie ten sam wyizolowany zbiór testowy, co w treningu (ten sam seed=42)
+    # Pobieramy dokładnie ten sam wyizolowany zbiór testowy, co w treningu
     _, _, test_loader, feature_extractor = get_dataloaders(
         data_path=args.data_path,
         augment_train_pitch=False
     )
-    test_waveforms = test_loader.dataset.waveforms
-    test_labels = test_loader.dataset.labels
+    if hasattr(test_loader.dataset, "waveforms"):
+        test_waveforms = test_loader.dataset.waveforms
+        test_labels = test_loader.dataset.labels
+    else:
+        raw_test = load_nsynth_data(args.data_path)["test"]
+        test_waveforms = raw_test["waveforms"]
+        test_labels = raw_test["labels"]
 
-    use_rope = (args.model_type.upper() == "C")
-    model = build_ast_model(num_classes=len(CLASS_NAMES), use_rope=use_rope, device=device)
+    model_type = args.model_type.upper()
+    use_rope = model_type in ("C", "C2")
+    log_freq = (model_type == "C2")
+    model = build_ast_model(num_classes=len(CLASS_NAMES), use_rope=use_rope, log_freq=log_freq, device=device)
     
     # Ładowanie wag
     ckpt = torch.load(args.checkpoint, map_location=device, weights_only=False)
